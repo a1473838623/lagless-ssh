@@ -170,6 +170,7 @@ public final class SwingTerminal extends JComponent implements AutoCloseable,Inp
         RemoteWheelQueue.Batch batch=remoteWheelQueue.peek(now,wheelProtocol.mode());
         if(batch==null||!current.offerNavigation(batch.keys()))return;
         beginRemoteHistory();remoteWheelQueue.sent(batch,now);
+        synchronized(screen){tracker.scrolling(batch.ticks());}
         if(!followLive)followLatest();
         // Do not repaint an unchanged screen for a wheel request. The arriving
         // remote frame invalidates the view; keyboard/local editing stays free.
@@ -480,6 +481,7 @@ long revision=history.tailRevision();if(revision!=observedTailRevision){observed
         if(historyKey)beginRemoteHistory();
         if (!input.offer(text)) { notice.accept(I18n.t("输入队列已满；此次输入未发送，请减小粘贴量。","Input queue is full; this input was not sent. Paste less at once.")); return false; }
         if(!historyKey&&remoteHistoryNavigation)remoteHistoryNavigation=false;
+        synchronized(screen){tracker.scrolling(0);}
         if(!followLive)SwingUtilities.invokeLater(this::followLatest);selectionStart = selectionEnd = null; cursorEpoch=System.nanoTime();cursorOn=true;dirty = true; return true;
     }
     public void display(String text) { synchronized (screen) { screen.feed(text); handleQueries(text);markOutputDirty(); } }
@@ -606,13 +608,15 @@ long revision=history.tailRevision();if(revision!=observedTailRevision){observed
         synchronized(screen){
             ScrollTracker.Track track=tracker.track();
             if(track==null||track.generation()!=selectionGeneration)return "";
+            boolean first=true;
             for(int row=start.y;row<=end.y;row++){
-                int[] cells=tracker.line(row);int columns=cells==null?screen.cols():cells.length;
-                int lastColumn=row==end.y?Math.min(end.x,columns-1):columns-1;
+                // No content: the application's own rows were here, or the text jumped past it.
+                int[] cells=tracker.line(row);if(cells==null)continue;
+                int lastColumn=row==end.y?Math.min(end.x,cells.length-1):cells.length-1;
                 StringBuilder line=new StringBuilder();
-                if(cells!=null)for(int col=row==start.y?start.x:0;col<=lastColumn;col++)if(cells[col]>=0)line.appendCodePoint(cells[col]);
+                for(int col=row==start.y?start.x:0;col<=lastColumn;col++)if(cells[col]>=0)line.appendCodePoint(cells[col]);
+                if(!first)text.append('\n');first=false;
                 text.append(line.toString().stripTrailing());
-                if(row<end.y)text.append('\n');
             }
         }
         return text.toString();

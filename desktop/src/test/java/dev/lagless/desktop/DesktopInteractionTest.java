@@ -231,6 +231,44 @@ class DesktopInteractionTest {
             assertFalse(terminal.hasSelection());
         }finally{SwingUtilities.invokeAndWait(view[0]::close);}
     }
+    /** Claude Code's full screen: text, a button over its last row until the end is shown, then the input box. */
+    static String claudeFrame(int columns,int rows,int first,int lines,int step){
+        int view=rows-5;StringBuilder frame=new StringBuilder("\u001b[?2026h\u001b[H\u001b[2J");
+        for(int r=0;r<view;r++)frame.append(answerLine(first+r)).append("\r\n");
+        frame.append("\u273b Working on the answer (").append(step).append("s)\r\n").append("\u2500".repeat(columns-1)).append("\r\n\u276f \r\n").append("\u2500".repeat(columns-1)).append("\r\n  ? for shortcuts");
+        if(first+view<lines)frame.append("\u001b[").append(view).append(";20H Jump to bottom (ctrl+end) \u2193 ");
+        return frame.append("\u001b[?2026l").toString();
+    }
+    static String answerLine(int n){return n%5==4?"":n%7==3?"  - repeated item":"  answer "+Integer.toString(n*7919%46656,36)+" line "+n;}
+    @Test void copyingWhileScrollingLeavesOutTheInputBoxAndTheButtonOverTheText()throws Exception{
+        SwingTerminal[] view={null};SwingUtilities.invokeAndWait(()->{view[0]=new SwingTerminal();view[0].setSize(900,500);});
+        try{
+            SwingUtilities.invokeAndWait(()->{});SwingTerminal terminal=view[0];int[] grid=terminal.gridSize();int columns=grid[0],rows=grid[1],shown=rows-5,lines=120,end=lines-shown;
+            var refresh=SwingTerminal.class.getDeclaredMethod("refreshCachedFrame");refresh.setAccessible(true);int[] step={0};
+            Consumer<Integer> show=first->{try{SwingUtilities.invokeAndWait(()->{terminal.display(claudeFrame(columns,rows,first,lines,step[0]++));try{refresh.invoke(terminal);}catch(Exception e){throw new RuntimeException(e);}});}catch(Exception e){throw new RuntimeException(e);}};
+            var metrics=terminal.getFontMetrics(terminal.getFont());int cellWidth=metrics.charWidth('M');
+            int cellHeight=metrics.getHeight()+Math.max(2,metrics.getMaxAscent()-metrics.getAscent()+2);
+            BiConsumer<Integer,int[]> mouse=(id,cell)->{try{SwingUtilities.invokeAndWait(()->terminal.dispatchEvent(new MouseEvent(terminal,id,System.currentTimeMillis(),id==MouseEvent.MOUSE_RELEASED?0:InputEvent.BUTTON1_DOWN_MASK,cell[0]*cellWidth+1,cell[1]*cellHeight+1,1,false,id==MouseEvent.MOUSE_DRAGGED?MouseEvent.NOBUTTON:MouseEvent.BUTTON1)));}catch(Exception e){throw new RuntimeException(e);}};
+            BiFunction<Integer,Integer,String> text=(from,to)->{StringBuilder all=new StringBuilder();for(int n=from;n<=to;n++)all.append(n>from?"\n":"").append(answerLine(n));return all.toString();};
+            SwingUtilities.invokeAndWait(()->terminal.display("\u001b[?1049h"));show.accept(end);
+            // Held at the top row while scrolling up from the end, line by line.
+            int last=end+shown-3;
+            mouse.accept(MouseEvent.MOUSE_PRESSED,new int[]{columns-1,shown-3});mouse.accept(MouseEvent.MOUSE_DRAGGED,new int[]{0,0});
+            int at=end;while(at>end-40){at--;show.accept(at);}
+            mouse.accept(MouseEvent.MOUSE_RELEASED,new int[]{0,0});
+            assertEquals(text.apply(at,last),selected(terminal));
+            // Looking around afterwards changes nothing.
+            int up=at;while(up>4){up-=3;show.accept(up);}while(up<end){up=Math.min(end,up+4);show.accept(up);}
+            assertEquals(text.apply(at,last),selected(terminal));
+            // Held over the input box while scrolling down: the selection ends with the text.
+            while(up>20){up-=3;show.accept(up);}
+            int start=up+2;
+            mouse.accept(MouseEvent.MOUSE_PRESSED,new int[]{0,2});mouse.accept(MouseEvent.MOUSE_DRAGGED,new int[]{columns-1,rows-2});
+            while(up<60){up+=2;show.accept(up);}
+            mouse.accept(MouseEvent.MOUSE_RELEASED,new int[]{columns-1,rows-2});
+            assertEquals(text.apply(start,up+shown-2),selected(terminal));
+        }finally{SwingUtilities.invokeAndWait(view[0]::close);}
+    }
     @Test void cornerHandleOnlyChangesHeightAndOneLineHasNoScrollbars()throws Exception{
         DesktopApp[] app={null};
         try{SwingUtilities.invokeAndWait(()->{try{
